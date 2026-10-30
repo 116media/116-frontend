@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { cache, Fragment } from "react";
 
 import type { IVideoDetailEntity } from "@/modules/videos/domain/entities/IVideoDetailEntity";
@@ -7,6 +7,7 @@ import { VideoDetailContainer } from "@/modules/videos/presentation/containers/V
 import { dummyVideoDetail } from "@/modules/videos/presentation/data/video-detail.dummy";
 import { videoJsonLd } from "@/modules/videos/presentation/utils/json-ld/video-json-ld.utils";
 import { createServerCradle } from "@/shared/infrastructure/server.cradle";
+import { VIDEOS_PATH } from "@/shared/presentation/constants/paths";
 import { htmlToPlainText } from "@/shared/presentation/utils/html/html.utils";
 
 /**
@@ -43,11 +44,15 @@ interface VideoDetailRouteProps {
  * @param slug - The video slug from the route.
  * @returns The resolved video entity, or null when it cannot be fetched.
  */
-const fetchVideo = cache(async (slug: string): Promise<IVideoDetailEntity | null> => {
-    const cradle = await createServerCradle();
-    const result = await cradle.getVideoBySlugUseCase.execute(slug);
-    return result.ok ? result.value : dummyVideoDetail(slug);
-});
+const fetchVideo = cache(
+    async (slug: string): Promise<{ video: IVideoDetailEntity | null; isLive: boolean }> => {
+        const cradle = await createServerCradle();
+        const result = await cradle.getVideoBySlugUseCase.execute(slug);
+        return result.ok
+            ? { video: result.value, isLive: true }
+            : { video: dummyVideoDetail(slug), isLive: false };
+    }
+);
 
 /**
  * generateMetadata
@@ -67,7 +72,7 @@ const fetchVideo = cache(async (slug: string): Promise<IVideoDetailEntity | null
  */
 export async function generateMetadata({ params }: VideoDetailRouteProps): Promise<Metadata> {
     const { slug } = await params;
-    const video = await fetchVideo(slug);
+    const { video } = await fetchVideo(slug);
 
     if (!video) notFound();
 
@@ -112,11 +117,16 @@ export async function generateMetadata({ params }: VideoDetailRouteProps): Promi
  * without a refetch, and the schema.org `VideoObject` JSON-LD is rendered
  * server-side so crawlers get it on first paint.
  *
+ * A slug retired by a rename still resolves; the reader is sent on to the current URL
+ * with a temporary redirect until the behaviour is trusted enough to make it permanent.
+ *
  * @param params - The route params promise carrying the video `slug`.
  */
 export default async function VideoDetailPage({ params }: VideoDetailRouteProps) {
     const { slug } = await params;
-    const video = await fetchVideo(slug);
+    const { video, isLive } = await fetchVideo(slug);
+
+    if (isLive && video && video.slug !== slug) redirect(`${VIDEOS_PATH}/${video.slug}`);
 
     if (!video) notFound();
 
