@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { cache, Fragment } from "react";
 
 import type { IArticleDetailEntity } from "@/modules/articles/domain/entities/IArticleDetailEntity";
@@ -7,6 +7,7 @@ import { ArticleDetailContainer } from "@/modules/articles/presentation/containe
 import { dummyArticleDetail } from "@/modules/articles/presentation/data/article-detail.dummy";
 import { articleJsonLd } from "@/modules/articles/presentation/utils/json-ld/article-json-ld.utils";
 import { createServerCradle } from "@/shared/infrastructure/server.cradle";
+import { ARTICLES_PATH } from "@/shared/presentation/constants/paths";
 import { htmlToPlainText } from "@/shared/presentation/utils/html/html.utils";
 
 /**
@@ -34,13 +35,18 @@ interface ArticleDetailRouteProps {
  * resolves to null, so `notFound()` stays dormant until the backend is wired.
  *
  * @param slug - The article slug from the route.
- * @returns The resolved article entity, or null when it cannot be fetched.
+ * @returns The resolved entity and whether it came from the backend. Only a live
+ * result can trigger the retired-slug redirect; the dummy fallback never does.
  */
-const fetchArticle = cache(async (slug: string): Promise<IArticleDetailEntity | null> => {
-    const cradle = await createServerCradle();
-    const result = await cradle.getArticleBySlugUseCase.execute(slug);
-    return result.ok ? result.value : dummyArticleDetail(slug);
-});
+const fetchArticle = cache(
+    async (slug: string): Promise<{ article: IArticleDetailEntity | null; isLive: boolean }> => {
+        const cradle = await createServerCradle();
+        const result = await cradle.getArticleBySlugUseCase.execute(slug);
+        return result.ok
+            ? { article: result.value, isLive: true }
+            : { article: dummyArticleDetail(slug), isLive: false };
+    }
+);
 
 /**
  * generateMetadata
@@ -59,7 +65,7 @@ const fetchArticle = cache(async (slug: string): Promise<IArticleDetailEntity | 
  */
 export async function generateMetadata({ params }: ArticleDetailRouteProps): Promise<Metadata> {
     const { slug } = await params;
-    const article = await fetchArticle(slug);
+    const { article } = await fetchArticle(slug);
 
     if (!article) notFound();
 
@@ -103,11 +109,16 @@ export async function generateMetadata({ params }: ArticleDetailRouteProps): Pro
  * client query hydrates without a refetch, and the schema.org `NewsArticle` JSON-LD is
  * rendered server-side so crawlers get it on first paint.
  *
+ * A slug retired by a rename still resolves; the reader is sent on to the current URL
+ * with a temporary redirect until the behaviour is trusted enough to make it permanent.
+ *
  * @param params - The route params promise carrying the article `slug`.
  */
 export default async function ArticleDetailPage({ params }: ArticleDetailRouteProps) {
     const { slug } = await params;
-    const article = await fetchArticle(slug);
+    const { article, isLive } = await fetchArticle(slug);
+
+    if (isLive && article && article.slug !== slug) redirect(`${ARTICLES_PATH}/${article.slug}`);
 
     if (!article) notFound();
 

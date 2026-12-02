@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 import { cache } from "react";
 
 import type { IShortVideoEntity } from "@/modules/shorts/domain/entities/IShortVideoEntity";
@@ -7,6 +8,7 @@ import { ShortDetailContainer } from "@/modules/shorts/presentation/containers/S
 import { dummyShortBySlug } from "@/modules/shorts/presentation/data/shorts.dummy";
 import { resolveShortReturnPath } from "@/modules/shorts/presentation/utils/navigation/navigation.utils";
 import { createServerCradle } from "@/shared/infrastructure/server.cradle";
+import { SHORTS_PATH } from "@/shared/presentation/constants/paths";
 import { htmlToPlainText } from "@/shared/presentation/utils/html/html.utils";
 import { getServerTranslation } from "@/shared/presentation/utils/i18n/i18n.server.utils";
 
@@ -34,11 +36,15 @@ interface ShortDetailRouteProps {
  * @param slug - The short slug from the route.
  * @returns The resolved short entity, or null.
  */
-const fetchShort = cache(async (slug: string): Promise<IShortVideoEntity | null> => {
-    const cradle = await createServerCradle();
-    const result = await cradle.getShortBySlugUseCase.execute(slug);
-    return result.ok ? result.value : dummyShortBySlug(slug);
-});
+const fetchShort = cache(
+    async (slug: string): Promise<{ short: IShortVideoEntity | null; isLive: boolean }> => {
+        const cradle = await createServerCradle();
+        const result = await cradle.getShortBySlugUseCase.execute(slug);
+        return result.ok
+            ? { short: result.value, isLive: true }
+            : { short: dummyShortBySlug(slug), isLive: false };
+    }
+);
 
 /**
  * generateMetadata
@@ -53,7 +59,7 @@ const fetchShort = cache(async (slug: string): Promise<IShortVideoEntity | null>
  */
 export async function generateMetadata({ params }: ShortDetailRouteProps): Promise<Metadata> {
     const { slug } = await params;
-    const [short, { t }] = await Promise.all([fetchShort(slug), getServerTranslation()]);
+    const [{ short }, { t }] = await Promise.all([fetchShort(slug), getServerTranslation()]);
 
     if (!short) return { title: t("shorts.player.notFound") };
 
@@ -87,11 +93,17 @@ export async function generateMetadata({ params }: ShortDetailRouteProps): Promi
  * (request-memoized, shared with `generateMetadata`) for the share preview and seeds
  * the client container as `initialData` so the player opens without a refetch.
  *
+ * A slug retired by a rename still resolves; the reader is sent on to the current URL
+ * with a temporary redirect until the behaviour is trusted enough to make it permanent.
+ *
  * @param params - The route params promise carrying the short `slug`.
  */
 export default async function ShortDetailPage({ params, searchParams }: ShortDetailRouteProps) {
     const [{ slug }, query] = await Promise.all([params, searchParams]);
-    const short = await fetchShort(slug);
+    const { short, isLive } = await fetchShort(slug);
+
+    if (isLive && short && short.slug !== slug) redirect(`${SHORTS_PATH}/${short.slug}`);
+
     const returnTo = resolveShortReturnPath(query[SHORT_RETURN_TO_PARAM]);
 
     return (
